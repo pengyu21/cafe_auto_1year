@@ -799,7 +799,15 @@ class UpdateDownloadThread(QThread):
             self.error_occurred.emit(str(e))
 
 
-__version__ = "1.59"
+__version__ = "1.60"
+
+# ── 살아 있음 신호 (v1.60) ─────────────────────────────────────────
+# 웹 '카페 자동 업로드 현황'·통합 대시보드가 프로그램이 켜져 있는지, 어느 PC 에서 도는지 알 수 있게
+# '카페작업리스트' 1행 Q1 칸에 'PC이름|시각|예약모드 ON/OFF|v버전' 을 2분마다 적는다. 프로그램을 닫으면 '종료'.
+# (Q1 은 1행에만 쓰는 빈 칸 — 작업 행·머리글(2행)과 겹치지 않음)
+HEARTBEAT_CELL = "Q1"
+HEARTBEAT_SEC = 120
+PC_NAME = os.environ.get("COMPUTERNAME", "") or "PC 미상"
 
 class MainApp(QMainWindow):
     def __init__(self):
@@ -825,6 +833,41 @@ class MainApp(QMainWindow):
 
         # 프로그램 시작 시 업데이트 먼저 확인 → 최신이면 시트 불러오기 (예약 모드가 구버전으로 돌지 않도록)
         QTimer.singleShot(100, self.check_for_updates)
+
+        # 살아 있음 신호: 켜자마자 한 번, 이후 2분마다 (시트 쓰기는 별도 스레드 — 화면이 멈추지 않게)
+        self._hb_lock = threading.Lock()
+        self._hb_timer = QTimer(self)
+        self._hb_timer.timeout.connect(self._send_heartbeat)
+        self._hb_timer.start(HEARTBEAT_SEC * 1000)
+        QTimer.singleShot(5000, self._send_heartbeat)
+
+    def _heartbeat_text(self, state=None):
+        from datetime import datetime
+        if state is None:
+            state = "예약모드 ON" if getattr(self, 'scheduler_running', False) else "예약모드 OFF"
+        return f"{PC_NAME}|{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}|{state}|v{__version__}"
+
+    def _send_heartbeat(self):
+        text = self._heartbeat_text()
+        def work():
+            if not self._hb_lock.acquire(blocking=False):
+                return   # 앞의 기록이 아직 안 끝났으면 이번은 건너뜀
+            try:
+                self.sheet_mgr.task_sheet.update_acell(HEARTBEAT_CELL, text)
+            except Exception as e:
+                print(f"살아 있음 신호 기록 실패: {e}")
+            finally:
+                self._hb_lock.release()
+        threading.Thread(target=work, daemon=True).start()
+
+    def closeEvent(self, event):
+        # 닫을 때 '종료' 를 남겨 웹 대시보드가 바로 '프로그램 꺼짐' 으로 알 수 있게 (실패해도 닫기는 그대로)
+        try:
+            self._hb_timer.stop()
+            self.sheet_mgr.task_sheet.update_acell(HEARTBEAT_CELL, self._heartbeat_text("종료"))
+        except Exception as e:
+            print(f"종료 신호 기록 실패: {e}")
+        super().closeEvent(event)
 
     def check_for_updates(self):
         # 스크립트(.py) 실행 시에는 exe 교체가 불가하므로 업데이트 생략
