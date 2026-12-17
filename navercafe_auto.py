@@ -607,15 +607,60 @@ class NaverCafeBot:
         return pw_input
 
     def _has_captcha(self):
-        """로그인 화면에 캡챠(자동입력 방지)가 보이는지"""
+        """네이버 로그인 화면에 캡챠(자동입력 방지)가 실제로 떠 있는지.
+        이름에 captcha가 들어간 빈 틀이나 안내 문구만 보고 판단하면 오탐이 나서,
+        로그인 페이지(nid.naver.com)에서 화면에 실제 크기로 보이는 캡챠 이미지나 정답 입력칸이 있을 때만 True.
+        캡챠로 판단하면 화면 캡처를 남겨 나중에 확인할 수 있게 함"""
         try:
-            for elem in self.driver.find_elements(By.CSS_SELECTOR, "[id*='captcha' i], [class*='captcha' i]"):
-                if elem.get_attribute("type") != "hidden" and elem.is_displayed():
-                    return True
-            body = self.driver.find_element(By.TAG_NAME, "body").text
-            return "자동입력 방지" in body or "자동입력방지" in body
+            if "nid.naver.com" not in (self.driver.current_url or ""):
+                return False
+            js = """
+            function shown(e){
+                var r = e.getBoundingClientRect(), s = getComputedStyle(e);
+                return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+            }
+            var hits = [];
+            // 캡챠 이미지 (문자/영수증 이미지)
+            document.querySelectorAll("img[id*='captcha' i], img[class*='captcha' i], img[src*='captcha' i], canvas[id*='captcha' i]").forEach(function(e){
+                if (shown(e) && e.getBoundingClientRect().width > 40) hits.push('img:' + (e.id || e.className));
+            });
+            // 캡챠 정답 입력칸 (아이디/비밀번호 칸 제외)
+            document.querySelectorAll("input").forEach(function(e){
+                var key = (e.id + ' ' + e.name + ' ' + e.className).toLowerCase();
+                if (e.type !== 'hidden' && e.id !== 'id' && e.id !== 'pw' && /captcha|rcpt/.test(key) && shown(e)) hits.push('input:' + (e.id || e.name));
+            });
+            // 안내 문구만 있는 경우는 정답 입력칸(아이디/비밀번호 외의 보이는 글자 입력칸)이 함께 있을 때만 인정
+            var txt = (document.body.innerText || '');
+            if (!hits.length && /자동\\s?입력\\s?방지|정답을\\s?입력/.test(txt)) {
+                document.querySelectorAll("input[type='text'], input:not([type])").forEach(function(e){
+                    if (e.id !== 'id' && e.id !== 'pw' && shown(e)) hits.push('text+input:' + (e.id || e.name));
+                });
+            }
+            return hits.join(', ');
+            """
+            hits = self.driver.execute_script(js)
+            if hits:
+                print(f"캡챠 감지 근거: {hits}")
+                self._save_captcha_shot()
+                return True
+            return False
         except:
             return False
+
+    def _save_captcha_shot(self):
+        """캡챠로 판단한 화면을 저장 (오탐 여부 확인용, 최근 30장만 유지)"""
+        try:
+            from datetime import datetime
+            shot_dir = os.path.join(os.environ.get('USERPROFILE', os.path.expanduser('~')), 'navercafe_auto_data', 'captcha_screenshots')
+            os.makedirs(shot_dir, exist_ok=True)
+            for old in sorted(glob.glob(os.path.join(shot_dir, '*.png')))[:-29]:
+                try: os.remove(old)
+                except: pass
+            path = os.path.join(shot_dir, f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.port}.png")
+            self.driver.save_screenshot(path)
+            print(f"캡챠 화면 저장: {path}")
+        except Exception as e:
+            print(f"캡챠 화면 저장 실패: {e}")
 
     def _browser_pid(self):
         """디버깅 포트를 열고 있는 크롬 메인 프로세스 PID (팝업 창을 이 브라우저 것으로 한정하기 위함)"""

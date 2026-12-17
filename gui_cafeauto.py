@@ -799,7 +799,7 @@ class UpdateDownloadThread(QThread):
             self.error_occurred.emit(str(e))
 
 
-__version__ = "1.60"
+__version__ = "1.61"
 
 # ── 살아 있음 신호 (v1.60) ─────────────────────────────────────────
 # 웹 '카페 자동 업로드 현황'·통합 대시보드가 프로그램이 켜져 있는지, 어느 PC 에서 도는지 알 수 있게
