@@ -23,6 +23,9 @@ class NaverCafeBot:
         self.driver = None
         self.port = None
         self.last_login_error = "" # auto_login 실패 사유: "captcha" / "login_page" / "error"
+        self.login_blocked_since = "" # 전에 뜬 캡챠 때문에 자동 로그인을 멈춘 상태면 그 시각
+        self.last_delete_error = "" # delete_all_my_posts 실패 사유
+        self.last_delete_count = 0 # delete_all_my_posts로 지운 글 수
         self.last_write_error = "" # write_post 실패 시 구체적인 사유 (시트 에러 칸에 기록)
 
     def _clip_copy(self, text, tries=10):
@@ -447,6 +450,13 @@ class NaverCafeBot:
             except:
                 pass
             time.sleep(2)
+            # 네이버가 안 열렸으면(느린 인터넷 등) 쿠키를 못 읽어 로그인이 풀린 것으로 잘못 보므로 한 번 더 엶
+            try:
+                if "naver.com" not in (self.driver.current_url or ""):
+                    self.driver.get("https://www.naver.com")
+                    time.sleep(2)
+            except Exception:
+                pass
             
             # 1. 쿠키(NID_SES) 확인
             cookies = self.driver.get_cookies()
@@ -537,9 +547,8 @@ class NaverCafeBot:
                 login_btn.click()
             else:
                 pw_input.send_keys(Keys.ENTER)
-            time.sleep(4)
 
-            if "nidlogin" in self.driver.current_url:
+            if not self._wait_login_result():
                 if self._has_captcha():
                     self.last_login_error = "captcha"
                     print("캡챠(자동입력 방지)가 떠서 자동 로그인 불가 - 캡챠로 수동로그인 필요")
@@ -567,6 +576,18 @@ class NaverCafeBot:
             self.last_login_error = "captcha" if self._has_captcha() else "error"
             print(f"자동 로그인 처리 중 에러: {e}")
             return False
+
+    def _wait_login_result(self, timeout=15):
+        """로그인 버튼을 누른 뒤 로그인 화면을 벗어날 때까지 기다림 (벗어나면 True).
+        4초만 기다리고 판단하면 화면 전환이 느릴 때 로그인 실패로 잘못 처리됨. 캡챠가 보이면 바로 False"""
+        end = time.time() + timeout
+        time.sleep(3)
+        while True:
+            if "nidlogin" not in (self.driver.current_url or ""):
+                return True
+            if time.time() >= end or self._captcha_signs():
+                return False
+            time.sleep(1)
 
     def fill_login_form(self, user_id, user_pw):
         """현재 로그인 화면에 아이디/비밀번호를 붙여넣고 '로그인 상태 유지'를 체크 (로그인 버튼은 누르지 않음).
@@ -606,46 +627,47 @@ class NaverCafeBot:
             print(f"로그인 상태 유지 체크박스 처리 실패 (무시됨): {e}")
         return pw_input
 
-    def _has_captcha(self):
-        """네이버 로그인 화면에 캡챠(자동입력 방지)가 실제로 떠 있는지.
-        이름에 captcha가 들어간 빈 틀이나 안내 문구만 보고 판단하면 오탐이 나서,
-        로그인 페이지(nid.naver.com)에서 화면에 실제 크기로 보이는 캡챠 이미지나 정답 입력칸이 있을 때만 True.
-        캡챠로 판단하면 화면 캡처를 남겨 나중에 확인할 수 있게 함"""
+    def _captcha_signs(self):
+        """네이버 로그인 화면에 캡챠가 실제로 떠 있으면 근거 문자열, 아니면 "".
+        캡챠 이미지 / 정답 입력칸 / 안내 문구 중 두 가지 이상이 눈에 보일 때만 캡챠로 봄
+        (한 가지만 보고 판단하면 빈 틀이나 안내 문구 때문에 오탐이 남)"""
+        js = r"""
+        function shown(e){
+            var r = e.getBoundingClientRect();
+            if (r.width <= 2 || r.height <= 2 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) return false;
+            for (var n = e; n && n.nodeType === 1; n = n.parentElement) {
+                var s = getComputedStyle(n);
+                if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+            }
+            return true;
+        }
+        var hits = [];
+        var img = Array.from(document.querySelectorAll("img[id*='captcha' i], img[class*='captcha' i], img[src*='captcha' i], canvas[id*='captcha' i]"))
+            .find(function(e){ return shown(e) && e.getBoundingClientRect().width > 40 && (e.tagName !== 'IMG' || e.naturalWidth > 1); });
+        if (img) hits.push('이미지:' + (img.id || img.className));
+        var inp = Array.from(document.querySelectorAll('input')).find(function(e){
+            return ['hidden', 'checkbox', 'radio', 'button', 'submit'].indexOf(e.type) < 0 && e.id !== 'id' && e.id !== 'pw' &&
+                   /captcha|rcpt/i.test(e.id + ' ' + e.name + ' ' + e.className) && shown(e);
+        });
+        if (inp) hits.push('입력칸:' + (inp.id || inp.name));
+        if (/자동\s?입력\s?방지|정답을\s?입력/.test(document.body.innerText || '')) hits.push('안내 문구');
+        return hits.length >= 2 ? hits.join(', ') : '';
+        """
         try:
             if "nid.naver.com" not in (self.driver.current_url or ""):
-                return False
-            js = """
-            function shown(e){
-                var r = e.getBoundingClientRect(), s = getComputedStyle(e);
-                return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
-            }
-            var hits = [];
-            // 캡챠 이미지 (문자/영수증 이미지)
-            document.querySelectorAll("img[id*='captcha' i], img[class*='captcha' i], img[src*='captcha' i], canvas[id*='captcha' i]").forEach(function(e){
-                if (shown(e) && e.getBoundingClientRect().width > 40) hits.push('img:' + (e.id || e.className));
-            });
-            // 캡챠 정답 입력칸 (아이디/비밀번호 칸 제외)
-            document.querySelectorAll("input").forEach(function(e){
-                var key = (e.id + ' ' + e.name + ' ' + e.className).toLowerCase();
-                if (e.type !== 'hidden' && e.id !== 'id' && e.id !== 'pw' && /captcha|rcpt/.test(key) && shown(e)) hits.push('input:' + (e.id || e.name));
-            });
-            // 안내 문구만 있는 경우는 정답 입력칸(아이디/비밀번호 외의 보이는 글자 입력칸)이 함께 있을 때만 인정
-            var txt = (document.body.innerText || '');
-            if (!hits.length && /자동\\s?입력\\s?방지|정답을\\s?입력/.test(txt)) {
-                document.querySelectorAll("input[type='text'], input:not([type])").forEach(function(e){
-                    if (e.id !== 'id' && e.id !== 'pw' && shown(e)) hits.push('text+input:' + (e.id || e.name));
-                });
-            }
-            return hits.join(', ');
-            """
-            hits = self.driver.execute_script(js)
-            if hits:
-                print(f"캡챠 감지 근거: {hits}")
-                self._save_captcha_shot()
-                return True
+                return ""
+            return self.driver.execute_script(js) or ""
+        except Exception:
+            return ""
+
+    def _has_captcha(self):
+        """캡챠가 떠 있으면 근거를 로그에 남기고 화면을 캡처한 뒤 True"""
+        hits = self._captcha_signs()
+        if not hits:
             return False
-        except:
-            return False
+        print(f"캡챠 감지 근거: {hits}")
+        self._save_captcha_shot()
+        return True
 
     def _save_captcha_shot(self):
         """캡챠로 판단한 화면을 저장 (오탐 여부 확인용, 최근 30장만 유지)"""
@@ -971,144 +993,308 @@ class NaverCafeBot:
         print(f"게시판 '{board_name}'으로 이동하지 못했습니다. (현재 주소: {cur}, 링크: {target_href})")
         return False
 
-    def delete_all_my_posts(self):
-        """'내가 쓴 게시글'로 이동하여 전체 선택 후 삭제"""
+    # 화면에 보이는 요소만 고르는 공통 JS
+    _JS_SHOWN = r"""
+    function shown(e){
+        var r = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+    }
+    function txt(e){ return (e.innerText || e.value || '').replace(/\s+/g, '').trim(); }
+    """
+
+    # '내가 쓴 게시글' 목록 읽기: 글 번호가 있는 줄만 대상 {ids, boxes(줄 체크박스), all(전체선택), empty}
+    _JS_MY_LIST = _JS_SHOWN + r"""
+    function aid(h){
+        var m = /\/articles\/(\d+)/.exec(h) || /[?&]articleid=(\d+)/i.exec(h) || /cafe\.naver\.com\/[^\/?#]+\/(\d+)(?:[?#]|$)/.exec(h);
+        return m ? m[1] : null;
+    }
+    var ids = [], boxes = [];
+    document.querySelectorAll('tr, li').forEach(function(row){
+        if (row.querySelector('tr, li') || !shown(row)) return;
+        var id = null;
+        row.querySelectorAll('a[href]').forEach(function(a){ id = id || aid(a.href); });
+        if (!id) return;
+        var box = row.querySelector("input[type='checkbox']");
+        if (!box) return;
+        if (ids.indexOf(id) < 0) { ids.push(id); boxes.push(box); }
+    });
+    var body = document.body ? document.body.innerText : '';
+    var nodata = Array.from(document.querySelectorAll('[class*="nodata" i], [class*="no_data" i]')).some(function(e){
+        return shown(e) && /없/.test(e.innerText || '');
+    });
+    return {ids: ids, boxes: boxes,
+            empty: !ids.length && (nodata || /(게시글|작성한 글|쓴 글)이\s*없습니다/.test(body))};
+    """
+
+    def _delete_fail(self, reason):
+        """기존 글 삭제 실패 사유 기록 + 화면 캡처/HTML 저장 (네이버 화면이 바뀌었는지 확인용)"""
+        self.last_delete_error = reason
+        print(f"-> [기존 글 삭제 실패] {reason}")
         try:
-            # 0. 프레임 초기화
+            from datetime import datetime
+            shot_dir = os.path.join(os.environ.get('USERPROFILE', os.path.expanduser('~')), 'navercafe_auto_data', 'delete_screenshots')
+            os.makedirs(shot_dir, exist_ok=True)
+            for ext in ('*.png', '*.html'):
+                for old in sorted(glob.glob(os.path.join(shot_dir, ext)))[:-19]:
+                    try: os.remove(old)
+                    except Exception: pass
+            base = os.path.join(shot_dir, f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{self.port}")
+            with open(base + ".html", "w", encoding="utf-8") as f:
+                f.write(self.driver.page_source) # 지금 보고 있는 프레임의 내용
+            self.driver.switch_to.default_content()
+            self.driver.save_screenshot(base + ".png")
+            print(f"-> 삭제 실패 화면 저장: {base}.png")
+        except Exception as e:
+            print(f"-> 삭제 실패 화면 저장 실패: {e}")
+
+    def _safe_get(self, url):
+        """페이지 이동 (로딩 시간 초과는 무시하고, 뜬 알림창 문구를 반환)"""
+        from selenium.common.exceptions import UnexpectedAlertPresentException
+        texts = []
+        try:
+            self.driver.get(url)
+        except UnexpectedAlertPresentException as e:
+            texts += self._alert_text_from(e)
+        except Exception as e:
+            print(f"페이지 로딩 지연 (계속 진행): {str(e).splitlines()[0][:100]}")
+        time.sleep(2)
+        return texts + self._take_alerts()
+
+    def _each_context(self):
+        """바깥 화면과 cafe_main 프레임을 차례로 선택 (새 카페 화면은 프레임이 없을 수 있음)"""
+        for frame in ("cafe_main", None):
             try:
                 self.driver.switch_to.default_content()
-            except:
-                pass
-                
-            # 1. '나의활동' 클릭
-            try:
-                my_act_btn = WebDriverWait(self.driver, 3).until(
-                    EC.element_to_be_clickable((By.CSS_SELECTOR, ".tit-action"))
-                )
-                my_act_btn.click()
-                time.sleep(1)
-            except:
-                print("'나의활동' 버튼을 찾을 수 없거나 이미 열려있습니다.")
+                if frame:
+                    self.driver.switch_to.frame(frame)
+            except Exception:
+                continue
+            yield frame
 
-            # 2. '내가 쓴 게시글' 클릭
-            try:
-                my_post_btn = WebDriverWait(self.driver, 5).until(
-                    EC.element_to_be_clickable((By.PARTIAL_LINK_TEXT, "내가 쓴 게시글"))
-                )
-                my_post_btn.click()
-            except:
-                print("'내가 쓴 게시글' 메뉴를 찾을 수 없습니다.")
-                return False
-                
-            time.sleep(3)
-            
-            # cafe_main 프레임 전환
-            try:
-                self.driver.switch_to.frame("cafe_main")
-            except:
-                pass
-
-            # 2-1. '전체보기' 클릭
-            try:
-                # 텍스트 '전체보기'를 포함한 요소 찾기
-                view_all_btn = WebDriverWait(self.driver, 3).until(
-                    EC.element_to_be_clickable((By.XPATH, "//a[contains(text(), '전체보기')]"))
-                )
-                view_all_btn.click()
-                time.sleep(2)
-            except:
-                print("'전체보기' 버튼 없음 (이미 전체 표시 중이거나 메뉴 구조 다름)")
-                
-            # 3. 게시글 유무 확인
-            try:
-                try:
-                    # '등록된 게시글이 없습니다' 체크
-                    no_article = self.driver.find_elements(By.CLASS_NAME, "nodata")
-                    if no_article and no_article[0].is_displayed():
-                        print("삭제할 게시글이 없습니다.")
-                        return True
-                except:
-                    pass
-
-                # 4. 전체선택 체크박스 클릭
-                # User Screenshot: div.check_all > input#chk_all + label[for='chk_all']
-                try:
-                    WebDriverWait(self.driver, 5).until(
-                        EC.presence_of_element_located((By.ID, "chk_all"))
-                    )
-                    
-                    check_input = self.driver.find_element(By.ID, "chk_all")
-                    
-                    if not check_input.is_selected():
-                        # label 클릭 시도 (가장 권장됨)
-                        try:
-                            check_label = self.driver.find_element(By.CSS_SELECTOR, "label[for='chk_all']")
-                            check_label.click()
-                        except:
-                            self.driver.execute_script("arguments[0].click();", check_input)
-                    
-                    print("전체선택 체크 완료")
-                    time.sleep(1)
-                except Exception as e:
-                    print(f"체크박스 선택 실패: {e}")
-                    # 리스트가 아예 없는 경우일 수 있으므로 계속 진행해봄
-                
-                # 5. 삭제 버튼 클릭
-                # User: span.BaseButton__txt '삭제'
-                try:
-                    # 1순위: 특정 클래스와 텍스트 조합
-                    del_btn = WebDriverWait(self.driver, 5).until(
-                        EC.element_to_be_clickable((By.XPATH, 
-                            "//span[contains(@class, 'BaseButton__txt') and contains(text(), '삭제')] | " + 
-                            "//button[contains(@class, 'BaseButton') and .//span[contains(text(), '삭제')]]"))
-                    )
-                    del_btn.click()
-                except:
-                    # 2순위: 좀 더 포괄적인 검색
+    def _open_my_posts(self, cafe_url):
+        """카페에서 '나의활동 > 내가 쓴 게시글'을 엶. 메뉴를 눌렀으면 True"""
+        self._safe_get(cafe_url)
+        js = self._JS_SHOWN + r"""
+        return Array.from(document.querySelectorAll('a, button')).filter(function(e){
+            return shown(e) && /^내가쓴(게시글|글)(보기)?[\d,개()]*$/.test(txt(e));
+        })[0] || null;
+        """
+        self.driver.switch_to.default_content()
+        for _ in range(3):
+            link = self.driver.execute_script(js)
+            if not link:
+                # '나의활동' 탭을 열어야 메뉴가 보임
+                for tab in self.driver.find_elements(By.CSS_SELECTOR, ".tit-action") + \
+                        self.driver.find_elements(By.XPATH, "//*[self::a or self::button][contains(normalize-space(.), '나의활동') or contains(normalize-space(.), '나의 활동')]"):
                     try:
-                        del_btn = self.driver.find_element(By.XPATH, "//button[contains(text(), '삭제')] | //*[text()='삭제']")
-                        self.driver.execute_script("arguments[0].click();", del_btn)
-                    except:
-                        print("삭제 버튼을 도저히 찾을 수 없습니다.")
-                        return False
-                
-                print("삭제 버튼 클릭 완료")
-                time.sleep(2)
-                
-                # 6. 확인 팝업 처리
+                        if tab.is_displayed():
+                            tab.click()
+                            break
+                    except Exception:
+                        continue
+                time.sleep(1.5)
+                link = self.driver.execute_script(js)
+            if link:
+                before = set(self.driver.window_handles)
                 try:
-                    # 브라우저 기본 Alert
-                    WebDriverWait(self.driver, 2).until(EC.alert_is_present())
-                    alert = self.driver.switch_to.alert
-                    alert.accept()
-                    print("Alert 확인 클릭")
-                except:
-                    # 커스텀 모달
-                    try:
-                        # '확인' 또는 '삭제' 버튼 (긍정 버튼)
-                        confirm_btn = WebDriverWait(self.driver, 3).until(
-                            EC.element_to_be_clickable((By.XPATH, 
-                                "//button[contains(text(), '확인')] | " +
-                                "//button[contains(@class, 'confirm')] | " +
-                                "//a[contains(@class, 'confirm')] | " +
-                                "//button[contains(text(), '삭제')]"))
-                        )
-                        confirm_btn.click()
-                        print("모달 확인 클릭")
-                    except:
-                        print("확인 팝업을 찾을 수 없으나 진행합니다.")
-                    
+                    link.click()
+                except Exception:
+                    self.driver.execute_script("arguments[0].click();", link)
                 time.sleep(3)
-                print("게시글 삭제 완료")
+                new = [h for h in self.driver.window_handles if h not in before]
+                if new: # 새 탭으로 열리면 그 주소를 원래 탭에서 엶
+                    main = self.driver.current_window_handle
+                    self.driver.switch_to.window(new[0])
+                    url = self.driver.current_url
+                    self.driver.close()
+                    self.driver.switch_to.window(main)
+                    self._safe_get(url)
                 return True
-                
+            time.sleep(1)
+        return False
+
+    def _read_my_list(self, timeout=12):
+        """내가 쓴 글 목록을 읽음. 목록이나 '글 없음'이 보일 때까지 기다리고, 못 읽으면 None.
+        성공하면 목록이 있는 프레임이 선택된 상태로 끝남"""
+        end = time.time() + timeout
+        empty_seen = 0 # 목록이 뜨기 전에 잠깐 '없음'으로 보이는 경우가 있어 연속 3번 확인
+        while time.time() < end:
+            empty = None
+            for _ in self._each_context():
+                try:
+                    data = self.driver.execute_script(self._JS_MY_LIST)
+                except Exception:
+                    continue
+                if data and data['ids']:
+                    return data
+                if data and data['empty']:
+                    empty = data
+            empty_seen = empty_seen + 1 if empty else 0
+            if empty_seen >= 3:
+                return empty
+            time.sleep(1)
+        return None
+
+    def _confirm_delete(self, timeout=6):
+        """삭제 버튼을 누른 뒤 뜨는 확인창을 처리 (브라우저 알림창 / 화면 안의 창). 알림 문구 목록을 반환"""
+        texts = []
+        js = self._JS_SHOWN + r"""
+        var layers = Array.from(document.querySelectorAll('[role=dialog], [role=alertdialog], [class*="modal" i], [class*="layer" i], [class*="popup" i], [class*="dialog" i]')).filter(shown);
+        for (var i = layers.length - 1; i >= 0; i--) {
+            if (!/삭제/.test(layers[i].innerText || '')) continue;
+            var btn = Array.from(layers[i].querySelectorAll('button, a, [role=button], input[type=button]')).find(function(e){
+                return shown(e) && /^(확인|삭제|예|삭제하기)$/.test(txt(e));
+            });
+            if (btn) { btn.click(); return true; }
+        }
+        return false;
+        """
+        end = time.time() + timeout
+        quiet = 0
+        while time.time() < end and quiet < 3:
+            # 알림창이 떠 있을 때 스크립트를 실행하면 '취소'로 닫히므로 알림창을 항상 먼저 확인
+            try:
+                WebDriverWait(self.driver, 1).until(EC.alert_is_present())
+                alert = self.driver.switch_to.alert
+                texts.append((alert.text or "").strip())
+                alert.accept()
+                quiet = 0
+                continue
+            except Exception:
+                pass
+            try:
+                clicked = self.driver.execute_script(js)
+            except Exception:
+                clicked = False
+            quiet = 0 if clicked else quiet + 1
+        if texts:
+            print(f"삭제 확인창: {' / '.join(texts)}")
+        return texts
+
+    def _delete_listed_posts(self, cafe_url):
+        """'내가 쓴 게시글' 목록에서 전체 선택 후 삭제를 글이 없어질 때까지 반복.
+        목록이 비었음을 확인하면 True, 아니면 False"""
+        deleted, prev = set(), None
+        for _ in range(30): # 한 페이지씩 지우므로 여러 번 반복
+            if not self._open_my_posts(cafe_url):
+                self._delete_fail("'내가 쓴 게시글' 메뉴를 찾지 못함")
+                return False
+            data = self._read_my_list()
+            if data is None:
+                self._delete_fail("'내가 쓴 게시글' 목록을 읽지 못함")
+                return False
+            ids = set(data['ids'])
+            if prev is not None:
+                deleted |= prev - ids
+                self.last_delete_count = len(deleted)
+                if prev & ids:
+                    self._delete_fail(f"삭제를 눌렀지만 글 {len(prev & ids)}개가 그대로 남아 있음")
+                    return False
+            if not ids:
+                print(f"내가 쓴 게시글이 없음을 확인했습니다. (삭제 {len(deleted)}개)")
+                return True
+
+            # 글마다 있는 체크박스를 직접 선택하고, 실제로 선택됐는지 확인
+            for box in data['boxes']:
+                if not box.is_selected():
+                    self.driver.execute_script("arguments[0].click();", box)
+            time.sleep(0.5)
+            if not all(b.is_selected() for b in data['boxes']):
+                self._delete_fail("삭제할 글의 체크박스가 선택되지 않음")
+                return False
+            btn = self.driver.execute_script(self._JS_SHOWN + r"""
+            return Array.from(document.querySelectorAll('a, button, [role=button], input[type=button]')).filter(function(e){
+                return shown(e) && /^(삭제|선택삭제)$/.test(txt(e));
+            })[0] || null;
+            """)
+            if not btn:
+                self._delete_fail("목록에서 '삭제' 버튼을 찾지 못함")
+                return False
+            btn.click()
+            self._confirm_delete()
+            time.sleep(2)
+            prev = ids
+        self._delete_fail("글이 너무 많아 다 지우지 못함")
+        return False
+
+    def _article_state(self, url):
+        """글 주소를 열어 상태 확인: 'gone'(이미 없음) / 'mine'(삭제 버튼 있음) / 'unknown'. 'mine'이면 버튼도 반환"""
+        gone = r"삭제되었거나|삭제된\s*게시글|존재하지\s*않|없는\s*게시글"
+        import re
+        alerts = self._safe_get(url)
+        if any(re.search(gone, t) for t in alerts):
+            return 'gone', None
+        js = self._JS_SHOWN + r"""
+        var btn = Array.from(document.querySelectorAll('a, button, [role=button]')).find(function(e){
+            return shown(e) && txt(e) === '삭제' && !e.closest('[class*="comment" i]');
+        }) || null;
+        var article = document.querySelector('.se-viewer, .ArticleContentBox, .article_viewer, [class*="ArticleContent"]');
+        return {btn: btn, article: !!article, text: article ? '' : (document.body ? document.body.innerText : '').slice(0, 3000)};
+        """
+        end = time.time() + 8
+        while time.time() < end:
+            for _ in self._each_context():
+                try:
+                    r = self.driver.execute_script(js)
+                except Exception:
+                    continue
+                if r['article'] and r['btn']:
+                    return 'mine', r['btn']
+                if re.search(gone, r['text']):
+                    return 'gone', None
+            time.sleep(1)
+        return 'unknown', None
+
+    def _delete_by_urls(self, urls):
+        """작업로그에 남은 글 주소를 하나씩 열어 삭제. 모두 없어진 것을 확인하면 True"""
+        left = []
+        for url in urls:
+            try:
+                state, btn = self._article_state(url)
+                if state == 'mine':
+                    btn.click()
+                    self._confirm_delete()
+                    time.sleep(2)
+                    state, _ = self._article_state(url)
+                    if state == 'gone':
+                        self.last_delete_count += 1
+                        print(f"기존 글 삭제: {url}")
+                if state != 'gone':
+                    left.append(url)
             except Exception as e:
-                print(f"게시글 삭제 과정 실패: {e}")
-                return False 
-                
+                print(f"글 삭제 중 오류 ({url}): {e}")
+                left.append(url)
+        if left:
+            self._delete_fail(f"지우지 못한 글 {len(left)}개: {', '.join(left[:3])}")
+        return not left
+
+    def delete_all_my_posts(self, cafe_url, known_urls=None):
+        """이 카페에 내가 쓴 글을 모두 삭제하고, 실제로 없어졌는지 확인.
+        목록에서 지우지 못하면 known_urls(작업로그에 남은 예전 글 주소)를 하나씩 열어 삭제.
+        지울 글이 없거나 삭제를 확인했으면 True, 아니면 False (사유: last_delete_error)"""
+        self.last_delete_error = ""
+        self.last_delete_count = 0
+        ok = False
+        try:
+            ok = self._delete_listed_posts(cafe_url)
         except Exception as e:
-            print(f"delete_all_my_posts 에러: {e}")
-            return False
+            self._delete_fail(f"목록 삭제 중 오류: {str(e).splitlines()[0][:120]}")
+        if ok and not self.last_delete_count and known_urls:
+            # 목록이 비어 보여도 작업로그의 최근 글이 정말 없는지 확인 (남아 있으면 아래에서 하나씩 삭제)
+            try:
+                ok = not any(self._article_state(u)[0] == 'mine' for u in known_urls[:2])
+            except Exception as e:
+                print(f"예전 글 확인 중 오류 (무시됨): {e}")
+        if not ok and known_urls:
+            print(f"목록에서 지우지 못해 작업로그의 예전 글 {len(known_urls)}개를 하나씩 삭제합니다.")
+            ok = self._delete_by_urls(known_urls)
+            if ok:
+                self.last_delete_error = ""
+        try:
+            self.driver.switch_to.default_content()
+        except Exception:
+            pass
+        return ok
 
     def write_post(self, title, content_list):
         """글쓰기 실행 (공개설정: 전체공개 추가)

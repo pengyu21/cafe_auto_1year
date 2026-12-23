@@ -41,6 +41,8 @@ PRELOGIN_CAPTCHA_RETRY_MIN = 30
 CAPTCHA_COOLDOWN_HOURS = 24
 # [보호조치 방지] 캡챠가 이 횟수만큼 뜨면 수동 로그인이 확인될 때까지 자동 로그인을 완전히 멈춤 (1 = 캡챠 뒤 재시도 없음)
 CAPTCHA_MAX_AUTO_HITS = 1
+# 캡챠 판단 방식 번호. 판단 방식을 고치면 올림 -> 예전 방식으로 남은 캡챠 기록(오탐 가능)은 무시
+CAPTCHA_RULE = 2
 # [보호조치 방지] 같은 아이디에 아이디/비밀번호를 넣는 자동 로그인은 이 시간(시간)에 한 번까지만
 AUTO_LOGIN_MIN_INTERVAL_HOURS = 6
 # 여러 아이디를 연달아 자동 로그인하면 캡챠가 잘 뜨므로 자동 로그인 사이 최소 간격(초) - 매번 이 범위에서 랜덤
@@ -799,7 +801,7 @@ class UpdateDownloadThread(QThread):
             self.error_occurred.emit(str(e))
 
 
-__version__ = "1.61"
+__version__ = "1.62"
 
 # ── 살아 있음 신호 (v1.60) ─────────────────────────────────────────
 # 웹 '카페 자동 업로드 현황'·통합 대시보드가 프로그램이 켜져 있는지, 어느 PC 에서 도는지 알 수 있게
@@ -2606,6 +2608,8 @@ del "%~f0"
                 result = 'captcha' if bot.last_login_error == "captcha" else 'fail'
                 if bot.last_login_error == "captcha":
                     title, reason = "캡챠로 수동로그인 필요", "자동 로그인 중 캡챠(자동입력 방지)가 떴습니다."
+                    if bot.login_blocked_since:
+                        reason = f"{bot.login_blocked_since}에 캡챠가 떠서 자동 로그인을 멈춘 상태입니다."
                     if re.match(r"\d{4}-\d{2}-\d{2}", str(task.get('next_run', ''))):
                         self.set_captcha_flag(task, when)
                     # PRELOGIN_CAPTCHA_RETRY_MIN분 뒤 로그인 상태(쿠키)만 다시 확인 - 자동 로그인 입력은 캡챠 기록에 따라 막힘
@@ -2720,6 +2724,15 @@ del "%~f0"
                     self.captcha_lock = json.load(f)
             except Exception:
                 self.captcha_lock = {}
+            # 예전 버전의 캡챠 기록은 오탐이 섞여 있고, 남아 있으면 로그인을 시도하지도 않고 계속 '캡챠'로 실패하므로 지움
+            # (비밀번호 오류 기록과 마지막 시도 시각은 유지 -> 보호조치 방지 간격은 그대로)
+            old = [uid for uid, info in self.captcha_lock.items() if info.get('count') and info.get('rule') != CAPTCHA_RULE]
+            for uid in old:
+                for key in ('count', 'last', 'rule'):
+                    self.captcha_lock[uid].pop(key, None)
+            if old:
+                self._save_captcha_lock()
+                self.update_log_signal(f"    예전 방식으로 기록된 캡챠 표시 {len(old)}건을 지웠습니다. 다음 로그인 때 다시 확인합니다.")
         return self.captcha_lock
 
     def _save_captcha_lock(self):
@@ -2757,6 +2770,7 @@ del "%~f0"
         lock = self._load_captcha_lock()
         info = lock.setdefault(uid, {})
         info['count'] = info.get('count', 0) + 1
+        info['rule'] = CAPTCHA_RULE
         info['last'] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._save_captcha_lock()
 
@@ -2791,6 +2805,7 @@ del "%~f0"
             info = self._load_captcha_lock().get(uid, {})
             # 캡챠 기록이 있는 아이디만 '캡챠'로 처리 (나머지는 일반 로그인 실패로 기록)
             bot.last_login_error = "captcha" if info.get('count') else "blocked"
+            bot.login_blocked_since = str(info.get('last', ''))[5:16] if info.get('count') else ""
             self.update_log_signal(f"    [자동 로그인] {uid} {reason} (보호조치 방지) - 수동 로그인 필요")
             return False
         gap = random.uniform(*AUTO_LOGIN_GAP_SEC)
@@ -3297,7 +3312,11 @@ del "%~f0"
                      )
                      # 수동 로그인하면 이 예약 시각으로 일정 칸을 되돌릴 수 있게 원래 예약을 같이 적어둠
                      orig = task.get('next_run', '')
-                     msg = f"{CAPTCHA_ERROR_MSG} (원래 예약 {orig})" if re.match(r"\d{4}-\d{2}-\d{2}", str(orig)) else CAPTCHA_ERROR_MSG
+                     base = CAPTCHA_ERROR_MSG
+                     if bot.login_blocked_since:
+                         # 이번에 캡챠가 뜬 게 아니라, 전에 떠서 자동 로그인을 멈춘 상태
+                         base = f"[캡챠] {bot.login_blocked_since}에 뜬 캡챠 때문에 자동 로그인 중지 중 - 브라우저에서 수동로그인 필요"
+                     msg = f"{base} (원래 예약 {orig})" if re.match(r"\d{4}-\d{2}-\d{2}", str(orig)) else base
                      self.handle_task_error(task, msg, immediate=True)
                  else:
                      self.handle_task_error(task, "작업 실패: 로그인 불가. 계정 정보나 보안 입력을 확인하세요.")
@@ -3346,12 +3365,21 @@ del "%~f0"
         
         if (stage_name and "2주" in stage_name) or is_first_stage:
             self.update_log_signal(f"[{task['name']}] 첫 게시글({stage_name}) 또는 2주차 작업 감지: 기존 게시글 전체 삭제를 시도합니다.")
-            if bot.delete_all_my_posts():
-                self.update_log_signal(">>> 기존 게시글 삭제 완료.")
-                # 삭제 후 다시 카페 메인으로 돌아와야 글쓰기 진입 가능
-                bot.navigate_to_cafe(cafe_url)
+            known_urls = self.sheet_mgr.get_logged_urls(task.get('id'), task.get('cafe_name'))
+            if bot.delete_all_my_posts(cafe_url, known_urls):
+                self.update_log_signal(f">>> 기존 게시글 삭제 확인 완료 (지운 글 {bot.last_delete_count}개).")
             else:
-                self.update_log_signal(">>> 게시글 삭제 실패 또는 글 없음.")
+                # 새 글은 예정대로 올리되, 예전 글이 남았다는 것을 반드시 알림 (예전엔 조용히 넘어가서 몰랐음)
+                self.update_log_signal(f">>> [주의] 기존 게시글 삭제 실패: {bot.last_delete_error} - 새 글은 그대로 올립니다.")
+                self.alert_signal(
+                    f"delete:{task.get('id')}:{task.get('cafe_name')}",
+                    "기존 글 삭제 실패",
+                    f"[{task.get('id')}] {task['name']} / {task['cafe_name']}\n\n"
+                    f"새 글을 올리기 전에 예전 글을 지우지 못했습니다.\n사유: {bot.last_delete_error}\n\n"
+                    f"새 글은 예정대로 올립니다. 카페의 '내가 쓴 게시글'에서 예전 글을 직접 지워주세요."
+                )
+            # 삭제 후 다시 카페 메인으로 돌아와야 글쓰기 진입 가능
+            bot.navigate_to_cafe(cafe_url)
 
         if not bot.enter_board(task['board_name']):
              self.handle_task_error(task, f"작업 실패: 게시판 '{task['board_name']}' 진입 실패. 카페에 해당 게시판이 있는지 확인하세요.")

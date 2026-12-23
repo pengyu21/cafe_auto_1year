@@ -189,7 +189,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
 <body>
 <div class="wrap">
   <nav class="toc" aria-label="목차">
-    <span class="ver">v1.61 기준 · 2026-12</span>
+    <span class="ver">v1.62 기준 · 2026-12</span>
     <ol>
       <li><a href="#start">처음 켜기</a></li>
       <li><a href="#screen">화면 구성</a></li>
@@ -240,7 +240,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
       <p class="lead">아래 그림의 번호와 설명 번호가 같습니다. 그림 속 데이터는 예시입니다.</p>
 
       <div class="shot" role="img" aria-label="대시보드 화면 모형">
-        <div class="titlebar"><span>네이버 카페 자동 포스팅 (Naver Cafe Auto) v1.61</span><span>— ☐ ✕</span></div>
+        <div class="titlebar"><span>네이버 카페 자동 포스팅 (Naver Cafe Auto) v1.62</span><span>— ☐ ✕</span></div>
         <div class="shot-scroll"><div class="shot-inner">
           <div class="row">
             <div class="b load"><span class="n">1</span>시트 불러오기 (Load)</div>
@@ -384,7 +384,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
             <li><div>열린 크롬 창에 아이디·비밀번호가 이미 들어가 있습니다. 캡챠 글자를 입력하고 <b>로그인</b> 버튼을 누릅니다.</div></li>
             <li><div>끝입니다. 프로그램이 로그인을 알아채고 빨간 표시와 시트 에러를 자동으로 지웁니다(최대 60분까지 지켜봅니다). 업로드 중에 막혔던 일정은 원래 예약 시각으로 되돌아가며, 그 시각이 이미 지났다면 1분 안에 바로 올라갑니다.</div></li>
           </ol>
-          <div class="callout" style="margin-top:14px"><p>로그인을 마치기 전에 크롬 창을 닫지 마세요. 캡챠 실패 목록은 시트 O1 칸에도 적혀 담당자에게 메일로 알림이 갑니다.</p><p style="margin-top:6px">캡챠가 뜬 아이디는 계정 보호조치를 막으려고 프로그램이 스스로 다시 로그인하지 않습니다. <b>직접 로그인해 주기 전까지는 업로드도 되지 않으니</b> 경고가 보이면 되도록 빨리 처리해 주세요.</p><p style="margin-top:6px">직접 로그인이 확인되면 위쪽 노란 사전 로그인 줄의 <span class="mono">직접 로그인 필요</span>에서도 그 이름이 저절로 빠집니다.</p><p style="margin-top:6px">캡챠 경고가 뜰 때의 화면은 <span class="mono">C:\Users\(사용자)\navercafe_auto_data\captcha_screenshots</span> 폴더에 캡처로 남습니다. 열린 창에 캡챠가 안 보이는데 경고가 떴다면 이 캡처를 개발 담당자에게 보내 주세요.</p></div>
+          <div class="callout" style="margin-top:14px"><p>로그인을 마치기 전에 크롬 창을 닫지 마세요. 캡챠 실패 목록은 시트 O1 칸에도 적혀 담당자에게 메일로 알림이 갑니다.</p><p style="margin-top:6px">캡챠가 뜬 아이디는 계정 보호조치를 막으려고 프로그램이 스스로 다시 로그인하지 않습니다. <b>직접 로그인해 주기 전까지는 업로드도 되지 않으니</b> 경고가 보이면 되도록 빨리 처리해 주세요.</p><p style="margin-top:6px">직접 로그인이 확인되면 위쪽 노란 사전 로그인 줄의 <span class="mono">직접 로그인 필요</span>에서도 그 이름이 저절로 빠집니다.</p><p style="margin-top:6px">캡챠 경고가 뜰 때의 화면은 <span class="mono">C:\Users\(사용자)\navercafe_auto_data\captcha_screenshots</span> 폴더에 캡처로 남습니다. 열린 창에 캡챠가 안 보이는데 경고가 떴다면 이 캡처를 개발 담당자에게 보내 주세요.</p><p style="margin-top:6px"><span class="mono">12-23 10:01에 뜬 캡챠 때문에 자동 로그인 중지 중</span>이라고 나오면 지금 캡챠가 뜬 것이 아니라 전에 떠서 멈춰 둔 상태입니다. 직접 로그인하면 풀립니다.</p></div>
         </div>
 
         <div class="card" style="border-left:4px solid #e67e22">
@@ -466,6 +466,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
       <div class="callout bad" style="margin-top:16px">
         <strong>첫 글(1차)과 2주 차수를 올릴 때는 기존 글이 지워집니다</strong>
         <p>그 카페에서 그 아이디로 쓴 글을 전부 삭제한 뒤 새로 올립니다. 남겨야 할 글이 있는 아이디라면 미리 담당자와 상의하세요.</p>
+        <p style="margin-top:6px"><b>기존 글 삭제 실패</b> 팝업이 뜨면 새 글은 올라가지만 예전 글이 남아 있을 수 있습니다. 그 아이디로 카페에 들어가 <span class="mono">내가 쓴 게시글</span>에서 예전 글을 직접 지워 주세요. 계속 반복되면 <span class="mono">C:\Users\(사용자)\navercafe_auto_data\delete_screenshots</span> 폴더의 파일을 개발 담당자에게 보내 주세요.</p>
       </div>
     </section>
 
@@ -641,7 +642,7 @@ No.61 김가연(대현) 캡챠실패 (사전 로그인 11-11 10:12)</td></tr>
       </div>
     </section>
 
-    <footer>v1.61(2026-12-18) 기준으로 작성했습니다. 버전별 바뀐 점은 <a href="https://github.com/pengyu21/cafe_auto_1year/blob/main/CHANGELOG.md">변경 내역</a>에서 볼 수 있습니다.</footer>
+    <footer>v1.62(2026-12-23) 기준으로 작성했습니다. 버전별 바뀐 점은 <a href="https://github.com/pengyu21/cafe_auto_1year/blob/main/CHANGELOG.md">변경 내역</a>에서 볼 수 있습니다.</footer>
   </main>
 </div>
 </body>

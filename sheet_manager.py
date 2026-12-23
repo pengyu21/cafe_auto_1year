@@ -851,6 +851,21 @@ class GoogleSheetManager:
 
     # Constants removed, will be instance variables
 
+    def get_logged_urls(self, task_id, cafe_name, limit=30):
+        """작업로그에서 이 아이디가 이 카페에 올린 글 주소 (최근 것부터, '삭제'로 확인된 글 제외)"""
+        try:
+            urls = []
+            for row in self.log_sheet.get_all_values():
+                row = row + [""] * (9 - len(row))
+                url = row[6].strip()
+                if (task_id and row[2].strip() == str(task_id).strip() and row[3].strip() == str(cafe_name).strip()
+                        and url.startswith("https://cafe.naver.com/") and row[8].strip() != "삭제" and url not in urls):
+                    urls.append(url)
+            return urls[::-1][:limit]
+        except Exception as e:
+            print(f"작업로그에서 예전 글 주소를 읽지 못함: {e}")
+            return []
+
     def get_stage_index(self, preset_name, current_remain_str, total_cnt_str):
         # Constants removed, will be instance variables
         # Constants removed, will be instance variables
