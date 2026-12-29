@@ -1002,28 +1002,57 @@ class NaverCafeBot:
     function txt(e){ return (e.innerText || e.value || '').replace(/\s+/g, '').trim(); }
     """
 
-    # '내가 쓴 게시글' 목록 읽기: 글 번호가 있는 줄만 대상 {ids, boxes(줄 체크박스), all(전체선택), empty}
-    _JS_MY_LIST = _JS_SHOWN + r"""
+    # '내가 쓴 게시글' 목록 읽기: 체크박스가 있는 글 줄 {ids(글 번호), checked(선택된 수), empty}
+    # 글 번호는 제목 링크 주소에 없을 수도 있어, 화면에 보이는 번호와 체크박스 값에서도 찾음
+    _JS_MY_ROWS = _JS_SHOWN + r"""
     function aid(h){
         var m = /\/articles\/(\d+)/.exec(h) || /[?&]articleid=(\d+)/i.exec(h) || /cafe\.naver\.com\/[^\/?#]+\/(\d+)(?:[?#]|$)/.exec(h);
         return m ? m[1] : null;
     }
-    var ids = [], boxes = [];
-    document.querySelectorAll('tr, li').forEach(function(row){
-        if (row.querySelector('tr, li') || !shown(row)) return;
-        var id = null;
-        row.querySelectorAll('a[href]').forEach(function(a){ id = id || aid(a.href); });
-        if (!id) return;
-        var box = row.querySelector("input[type='checkbox']");
-        if (!box) return;
-        if (ids.indexOf(id) < 0) { ids.push(id); boxes.push(box); }
-    });
-    var body = document.body ? document.body.innerText : '';
-    var nodata = Array.from(document.querySelectorAll('[class*="nodata" i], [class*="no_data" i]')).some(function(e){
-        return shown(e) && /없/.test(e.innerText || '');
-    });
-    return {ids: ids, boxes: boxes,
-            empty: !ids.length && (nodata || /(게시글|작성한 글|쓴 글)이\s*없습니다/.test(body))};
+    function labelOf(box){
+        return (box.id && document.querySelector('label[for="' + CSS.escape(box.id) + '"]')) || box.closest('label');
+    }
+    function findAll(){ // '전체선택' 체크박스
+        return Array.from(document.querySelectorAll("input[type='checkbox']")).find(function(b){
+            if (b.id === 'chk_all') return true;
+            var l = labelOf(b);
+            return (l && /^전체선택$/.test(txt(l))) || (b.parentElement && /^전체선택$/.test(txt(b.parentElement)));
+        }) || null;
+    }
+    function rows(){
+        var all = findAll(), out = [], seen = {};
+        document.querySelectorAll("input[type='checkbox']").forEach(function(box){
+            if (box === all) return;
+            var row = box.closest('tr, li');
+            if (!row || !shown(row)) return;
+            var id = null;
+            row.querySelectorAll('a[href]').forEach(function(a){ id = id || aid(a.href); });
+            if (!id && all) { // 전체선택이 있는 목록에서만 화면의 글 번호 / 체크박스 값으로 판단
+                var m = /^\s*(\d{1,12})(?=\s)/.exec(row.innerText || '') || /(\d+)$/.exec(box.id || '') || /^(\d+)$/.exec(box.value || '');
+                id = m ? m[1] : null;
+            }
+            if (id && !seen[id]) { seen[id] = 1; out.push({id: id, box: box}); }
+        });
+        return out;
+    }
+    """
+    _JS_MY_LIST = _JS_MY_ROWS + r"""
+    var list = rows(), body = document.body ? document.body.innerText : '';
+    var none = /작성(하신|한)\s*(게시)?글이\s*없습니다/.test(body) ||
+               (/작성\s*글/.test(body) && /글이\s*없습니다/.test(body)); // 카페 첫 화면의 '게시글이 없습니다'에 속지 않게
+    return {ids: list.map(function(r){ return r.id; }),
+            checked: list.filter(function(r){ return r.box.checked; }).length,
+            empty: !list.length && none};
+    """
+    # '전체선택'을 누름 (이미 선택돼 있으면 그대로)
+    _JS_CHECK_ALL = _JS_MY_ROWS + r"""
+    var all = findAll();
+    if (all && !all.checked) (labelOf(all) || all).click();
+    return !!all;
+    """
+    # 전체선택으로 선택되지 않은 줄만 하나씩 선택
+    _JS_CHECK_REST = _JS_MY_ROWS + r"""
+    rows().forEach(function(r){ if (!r.box.checked) r.box.click(); });
     """
 
     def _delete_fail(self, reason):
@@ -1208,7 +1237,7 @@ class NaverCafeBot:
     def _delete_listed_posts(self, cafe_url):
         """'내가 쓴 게시글' 목록에서 전체 선택 후 삭제를 글이 없어질 때까지 반복.
         목록이 비었음을 확인하면 True, 아니면 False"""
-        deleted, prev = set(), None
+        deleted, prev, stuck = set(), None, 0
         for _ in range(30): # 한 페이지씩 지우므로 여러 번 반복
             if not self._open_my_posts(cafe_url):
                 problem = self.cafe_access_problem(timeout=0)
@@ -1222,20 +1251,25 @@ class NaverCafeBot:
             if prev is not None:
                 deleted |= prev - ids
                 self.last_delete_count = len(deleted)
-                if prev & ids:
+                # 삭제가 목록에 늦게 반영될 수 있어, 하나도 줄지 않은 것이 두 번 이어질 때만 실패로 봄
+                stuck = stuck + 1 if prev <= ids else 0
+                if stuck >= 2:
                     self._delete_fail(f"삭제를 눌렀지만 글 {len(prev & ids)}개가 그대로 남아 있음")
                     return False
             if not ids:
-                print(f"내가 쓴 게시글이 없음을 확인했습니다. (삭제 {len(deleted)}개)")
+                print(f"'작성하신 게시글이 없습니다' 확인 완료 (삭제 {len(deleted)}개)")
                 return True
 
-            # 글마다 있는 체크박스를 직접 선택하고, 실제로 선택됐는지 확인
-            for box in data['boxes']:
-                if not box.is_selected():
-                    self.driver.execute_script("arguments[0].click();", box)
-            time.sleep(0.5)
-            if not all(b.is_selected() for b in data['boxes']):
-                self._delete_fail("삭제할 글의 체크박스가 선택되지 않음")
+            # 전체선택 -> 실제로 모두 선택됐는지 확인 -> 안 된 줄만 하나씩 선택
+            self.driver.execute_script(self._JS_CHECK_ALL)
+            time.sleep(0.7)
+            state = self.driver.execute_script(self._JS_MY_LIST)
+            if state['checked'] < len(state['ids']):
+                self.driver.execute_script(self._JS_CHECK_REST)
+                time.sleep(0.7)
+                state = self.driver.execute_script(self._JS_MY_LIST)
+            if not state['ids'] or state['checked'] < len(state['ids']):
+                self._delete_fail(f"삭제할 글이 선택되지 않음 ({state['checked']}/{len(state['ids'])}개 선택)")
                 return False
             btn = self.driver.execute_script(self._JS_SHOWN + r"""
             return Array.from(document.querySelectorAll('a, button, [role=button], input[type=button]')).filter(function(e){
@@ -1245,7 +1279,13 @@ class NaverCafeBot:
             if not btn:
                 self._delete_fail("목록에서 '삭제' 버튼을 찾지 못함")
                 return False
-            btn.click()
+            print(f"내가 쓴 게시글 {len(state['ids'])}개를 전체선택해 한꺼번에 삭제합니다.")
+            try:
+                btn.click()
+            except Exception: # 떠 있는 배너 등에 가려 클릭이 안 되면 화면 가운데로 옮겨 다시 누름
+                self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", btn)
+                time.sleep(0.5)
+                btn.click()
             self._confirm_delete()
             time.sleep(2)
             prev = ids
@@ -1329,7 +1369,7 @@ class NaverCafeBot:
             except Exception as e:
                 print(f"예전 글 확인 중 오류 (무시됨): {e}")
         if not ok and known_urls:
-            print(f"목록에서 지우지 못해 작업로그의 예전 글 {len(known_urls)}개를 하나씩 삭제합니다.")
+            print(f"목록에서 한꺼번에 지우지 못해 작업로그의 예전 글 {len(known_urls)}개를 하나씩 삭제합니다. (이유: {list_error or '목록은 비어 있는데 예전 글이 남아 있음'})")
             ok = self._delete_by_urls(known_urls)
             if ok:
                 self.last_delete_error = ""
