@@ -801,7 +801,7 @@ class UpdateDownloadThread(QThread):
             self.error_occurred.emit(str(e))
 
 
-__version__ = "1.64"
+__version__ = "1.65"
 
 # ── 살아 있음 신호 (v1.60) ─────────────────────────────────────────
 # 웹 '카페 자동 업로드 현황'·통합 대시보드가 프로그램이 켜져 있는지, 어느 PC 에서 도는지 알 수 있게
@@ -3368,7 +3368,7 @@ del "%~f0"
             self.handle_task_error(task, f"작업 실패: {reason}", immediate=(problem != "logged_out"))
             return
 
-        # 1-1. 기존 글 삭제 로직 (2주차 이상인 경우)
+        # 1-1. 기존 글 삭제 로직 (맨 처음 글인 경우)
         # 카페 접속 후에 실행해야 '내가 쓴 게시글' 메뉴가 보임
         # Total Count 계산
         p_str = task.get('period', '')
@@ -3383,22 +3383,14 @@ del "%~f0"
         # (만약 4주차 예약이면, 2주차가 안끝났어도 4주차 내용을 가져와야 함)
         if 'stage_name' in task and task['stage_name']:
             stage_name = task['stage_name']
-            # stage index도 task에서 가져옴 (없으면 계산)
-            current_idx = task.get('current_stage_idx', -1)
-            is_first_stage = (current_idx == 0)
         else:
             # 기존 로직 (수동 실행 등)
             stage_name = self.sheet_mgr.get_current_period_name(p_str, task.get('remain_count', task.get('upload_count')), str(total_cnt))
-            current_idx = -1 # 알수없음
-            is_first_stage = False # 보수적 접근
-            
-        # [수정] 첫 번째 단계(인덱스 0)이거나, 이름에 '2주'가 포함된 경우 기존 글 삭제
-        # 사용자의 요청: "꼭 2주 시작이 아니라도 맨 처음 게시글을 쓸때는 지우는 기능"
-        if current_idx != -1:
-             is_first_stage = (current_idx == 0)
-        
-        if (stage_name and "2주" in stage_name) or is_first_stage:
-            self.update_log_signal(f"[{task['name']}] 첫 게시글({stage_name}) 또는 2주차 작업 감지: 기존 게시글 전체 삭제를 시도합니다.")
+
+        # 이번 일정의 맨 처음 글을 쓸 때만 이전 글을 모두 지움 (완료 후 리셋된 작업도 다시 맨 처음 글이므로 똑같이 지움)
+        # 두 번째 글부터는 '2주' 차수라도 지우지 않음 (예전엔 '1주,2주' 일정의 2주 글을 올릴 때 바로 앞 1주 글까지 지워졌음)
+        if self.sheet_mgr.is_first_post(task['row_index'], task.get('id'), stage_idx):
+            self.update_log_signal(f"[{task['name']}] 이번 일정의 맨 처음 글({stage_name}): 이전 게시글을 모두 지우고 올립니다.")
             known_urls = self.sheet_mgr.get_logged_urls(task.get('id'), task.get('cafe_name'))
             if bot.delete_all_my_posts(cafe_url, known_urls):
                 self.update_log_signal(f">>> 기존 게시글 삭제 확인 완료 (지운 글 {bot.last_delete_count}개).")

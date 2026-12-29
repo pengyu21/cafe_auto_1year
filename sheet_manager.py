@@ -976,6 +976,19 @@ class GoogleSheetManager:
             print(f"완료 여부 확인 실패 (Row {row_index}): {e}")
             return False
 
+    def is_first_post(self, row_index, task_id, stage_index):
+        """이번 일정의 맨 처음 글인지 확인 (리셋된 작업 포함): 일정 칸(J~M)에 '완료'가 하나도 없으면 True.
+        시트를 읽지 못하면 1차 칸인지로 판단"""
+        try:
+            target_row = self._get_verified_row_index(row_index, task_id)
+            if target_row:
+                row = self.task_sheet.row_values(target_row)
+                cols = [self.COL_SCHED_1, self.COL_SCHED_2, self.COL_SCHED_3, self.COL_SCHED_4]
+                return not any("완료" in str(row[c]) for c in cols if c < len(row))
+        except Exception as e:
+            print(f"첫 글 여부 확인 실패 (Row {row_index}): {e}")
+        return stage_index == 0
+
     def _sched_cell_a1(self, row_index, task_id, stage_index):
         """해당 단계 일정 칸(J~M)의 A1 주소 (못 찾으면 None)"""
         sched_cols = [self.COL_SCHED_1, self.COL_SCHED_2, self.COL_SCHED_3, self.COL_SCHED_4]

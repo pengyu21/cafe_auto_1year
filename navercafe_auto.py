@@ -1310,10 +1310,18 @@ class NaverCafeBot:
         self.last_delete_error = ""
         self.last_delete_count = 0
         ok = False
-        try:
-            ok = self._delete_listed_posts(cafe_url)
-        except Exception as e:
-            self._delete_fail(f"목록 삭제 중 오류: {str(e).splitlines()[0][:120]}")
+        for attempt in range(2): # 화면이 늦게 뜨는 등 일시적인 실패면 처음부터 한 번 더
+            try:
+                ok = self._delete_listed_posts(cafe_url)
+            except Exception as e:
+                self._delete_fail(f"목록 삭제 중 오류: {(str(e).splitlines() or [''])[0][:120]}")
+            if ok:
+                self.last_delete_error = ""
+                break
+            if attempt == 0:
+                print("이전 글 삭제를 처음부터 한 번 더 시도합니다.")
+                time.sleep(3)
+        list_error = self.last_delete_error
         if ok and not self.last_delete_count and known_urls:
             # 목록이 비어 보여도 작업로그의 최근 글이 정말 없는지 확인 (남아 있으면 아래에서 하나씩 삭제)
             try:
@@ -1325,6 +1333,8 @@ class NaverCafeBot:
             ok = self._delete_by_urls(known_urls)
             if ok:
                 self.last_delete_error = ""
+            elif list_error: # 목록에서 실패한 이유와 글 주소로 실패한 이유를 모두 알림
+                self.last_delete_error = f"{list_error} / {self.last_delete_error}"
         try:
             self.driver.switch_to.default_content()
         except Exception:
