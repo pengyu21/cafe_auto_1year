@@ -1071,16 +1071,47 @@ class NaverCafeBot:
                 continue
             yield frame
 
+    # 카페 회원이 아닐 때만 보이는 버튼으로 가입 상태를 판단 (글쓰기 버튼과 '내가 쓴 게시글' 메뉴는 회원에게만 보임)
+    _JS_CAFE_ACCESS = _JS_SHOWN + r"""
+    var els = Array.from(document.querySelectorAll('a, button')).filter(shown);
+    function has(re){ return els.some(function(e){ return re.test(txt(e)); }); }
+    if (has(/^내가쓴(게시글|글)/)) return '';
+    if (els.some(function(e){ return txt(e) === '로그인' && (e.id === 'gnb_login_button' || /nidlogin/.test(e.href || '')); })) return 'logged_out';
+    if (has(/^(카페)?가입(신청중|승인대기중?|대기중|신청취소)$/)) return 'waiting';
+    if (has(/^카페가입(하기|신청|신청하기)$/)) return 'not_member';
+    return '';
+    """
+
+    def cafe_access_problem(self, timeout=5):
+        """지금 열린 카페에서 이 아이디가 글을 쓸 수 없는 상태면 'not_member' / 'waiting' / 'logged_out', 아니면 "".
+        화면이 뜨는 중에 잠깐 보이는 버튼에 속지 않게, timeout 동안 지켜보고 마지막 3번이 모두 같을 때만 인정"""
+        seen = []
+        end = time.time() + timeout
+        while time.time() < end or len(seen) < 3:
+            try:
+                self.driver.switch_to.default_content()
+                seen.append(self.driver.execute_script(self._JS_CAFE_ACCESS) or "")
+            except Exception:
+                seen.append("")
+            time.sleep(1)
+        return seen[-1] if len(set(seen[-3:])) == 1 else ""
+
+    CAFE_ACCESS_TEXT = {
+        "not_member": "카페 미가입: 이 아이디가 카페에 가입되어 있지 않음 (탈퇴·강제탈퇴 포함) - 카페 가입 후 다시 예약하세요",
+        "waiting": "카페 미가입: 가입 신청 후 승인 대기 중 - 가입이 승인되면 다시 예약하세요",
+        "logged_out": "카페 화면에서 로그인이 풀려 있음 - 수동 브라우저 열기로 다시 로그인하세요",
+    }
+
     def _open_my_posts(self, cafe_url):
         """카페에서 '나의활동 > 내가 쓴 게시글'을 엶. 메뉴를 눌렀으면 True"""
         self._safe_get(cafe_url)
         js = self._JS_SHOWN + r"""
         return Array.from(document.querySelectorAll('a, button')).filter(function(e){
-            return shown(e) && /^내가쓴(게시글|글)(보기)?[\d,개()]*$/.test(txt(e));
+            return shown(e) && /^내가쓴(게시글|글)(보기)?[\d,개()+]*(새글)?$/.test(txt(e));
         })[0] || null;
         """
         self.driver.switch_to.default_content()
-        for _ in range(3):
+        for _ in range(6): # 카페 화면이 늦게 뜨는 경우까지 기다림 (약 15초)
             link = self.driver.execute_script(js)
             if not link:
                 # '나의활동' 탭을 열어야 메뉴가 보임
@@ -1088,7 +1119,10 @@ class NaverCafeBot:
                         self.driver.find_elements(By.XPATH, "//*[self::a or self::button][contains(normalize-space(.), '나의활동') or contains(normalize-space(.), '나의 활동')]"):
                     try:
                         if tab.is_displayed():
-                            tab.click()
+                            try:
+                                tab.click()
+                            except Exception: # 공지 팝업 등에 가려 클릭이 안 되면 JS로 누름
+                                self.driver.execute_script("arguments[0].click();", tab)
                             break
                     except Exception:
                         continue
@@ -1177,7 +1211,8 @@ class NaverCafeBot:
         deleted, prev = set(), None
         for _ in range(30): # 한 페이지씩 지우므로 여러 번 반복
             if not self._open_my_posts(cafe_url):
-                self._delete_fail("'내가 쓴 게시글' 메뉴를 찾지 못함")
+                problem = self.cafe_access_problem(timeout=0)
+                self._delete_fail(self.CAFE_ACCESS_TEXT.get(problem, "'내가 쓴 게시글' 메뉴를 찾지 못함"))
                 return False
             data = self._read_my_list()
             if data is None:
@@ -1401,6 +1436,10 @@ class NaverCafeBot:
                     else:
                         print(f"글쓰기 버튼을 찾을 수 없습니다. (시도 {attempt+1}/3)")
                         if attempt == 2:
+                            problem = self.cafe_access_problem(timeout=0)
+                            if problem:
+                                self.last_write_error_permanent = problem != "logged_out"
+                                return self._write_fail(self.CAFE_ACCESS_TEXT[problem])
                             return self._write_fail("게시판에 글쓰기 버튼이 없음 (글쓰기 권한/등급 또는 페이지 로딩 확인)")
                         time.sleep(2)
                         

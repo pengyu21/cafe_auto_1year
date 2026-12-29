@@ -801,7 +801,7 @@ class UpdateDownloadThread(QThread):
             self.error_occurred.emit(str(e))
 
 
-__version__ = "1.62"
+__version__ = "1.63"
 
 # ── 살아 있음 신호 (v1.60) ─────────────────────────────────────────
 # 웹 '카페 자동 업로드 현황'·통합 대시보드가 프로그램이 켜져 있는지, 어느 PC 에서 도는지 알 수 있게
@@ -3333,6 +3333,22 @@ del "%~f0"
         if not bot.navigate_to_cafe(cafe_url):
              self.handle_task_error(task, f"작업 실패: '{task['cafe_name']}' 카페 접속 실패. 주소나 상태를 확인하세요.")
              return
+
+        # 카페에 가입되어 있지 않으면 '내가 쓴 게시글' 메뉴도 글쓰기 버튼도 없으므로, 삭제/업로드를 시도하지 않고 바로 이유를 알림
+        # (예전엔 '메뉴를 찾지 못함' 팝업 뒤 '글쓰기 버튼이 없음'으로 3번 실패해서 진짜 이유를 알 수 없었음)
+        problem = bot.cafe_access_problem()
+        if problem:
+            reason = bot.CAFE_ACCESS_TEXT[problem]
+            bot._write_fail(reason) # 화면 캡처 저장
+            if problem != "logged_out":
+                self.alert_signal(
+                    f"join:{task.get('id')}:{task.get('cafe_name')}",
+                    "카페 가입 필요",
+                    f"[{task.get('id')}] {task['name']} / {task['cafe_name']}\n\n"
+                    f"{reason}\n\n글을 올리지 않았습니다. 가입한 뒤 다음예약 칸을 더블클릭해 시간을 다시 잡아주세요."
+                )
+            self.handle_task_error(task, f"작업 실패: {reason}", immediate=(problem != "logged_out"))
+            return
 
         # 1-1. 기존 글 삭제 로직 (2주차 이상인 경우)
         # 카페 접속 후에 실행해야 '내가 쓴 게시글' 메뉴가 보임

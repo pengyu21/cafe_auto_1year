@@ -189,7 +189,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
 <body>
 <div class="wrap">
   <nav class="toc" aria-label="목차">
-    <span class="ver">v1.62 기준 · 2026-12</span>
+    <span class="ver">v1.63 기준 · 2026-12</span>
     <ol>
       <li><a href="#start">처음 켜기</a></li>
       <li><a href="#screen">화면 구성</a></li>
@@ -240,7 +240,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
       <p class="lead">아래 그림의 번호와 설명 번호가 같습니다. 그림 속 데이터는 예시입니다.</p>
 
       <div class="shot" role="img" aria-label="대시보드 화면 모형">
-        <div class="titlebar"><span>네이버 카페 자동 포스팅 (Naver Cafe Auto) v1.62</span><span>— ☐ ✕</span></div>
+        <div class="titlebar"><span>네이버 카페 자동 포스팅 (Naver Cafe Auto) v1.63</span><span>— ☐ ✕</span></div>
         <div class="shot-scroll"><div class="shot-inner">
           <div class="row">
             <div class="b load"><span class="n">1</span>시트 불러오기 (Load)</div>
@@ -406,6 +406,7 @@ footer { color: var(--muted); font-size: 14px; border-top: 1px solid var(--line)
                 <tr><td>로그인 불가</td><td>시트의 아이디·비밀번호가 맞는지, 계정에 보호조치가 걸렸는지. 사전 로그인으로 직접 로그인해 보세요.</td></tr>
                 <tr><td>URL을 찾지 못했습니다</td><td>시트의 카페명이 카페 정보 시트에 등록된 이름과 똑같은지.</td></tr>
                 <tr><td>카페 접속 실패</td><td>카페 주소가 바뀌었거나 가입·탈퇴 상태인지.</td></tr>
+                <tr><td>카페 미가입: …</td><td>그 아이디가 카페에 가입되어 있지 않거나 가입 승인 대기 중입니다(<b>카페 가입 필요</b> 팝업도 뜹니다). 재시도 없이 바로 멈추니, 그 아이디로 카페에 가입하고 승인까지 확인한 뒤 다음예약 칸을 더블클릭해 시간을 다시 잡으세요.</td></tr>
                 <tr><td>등급 부족: …</td><td>네이버 안내 문구가 그대로 적힙니다(예: <span class="mono">중급 발품사전 등급이 되시면 읽기가 가능한 게시판 입니다. (현재 등급: 새싹 발품)</span>). 위의 <b>⬆ 등업 필요</b>를 보세요.</td></tr>
                 <tr><td>게시판 … 진입 실패</td><td>게시판 이름이 카페 메뉴 이름과 띄어쓰기까지 똑같은지, 글쓰기 권한(등급)이 있는지.</td></tr>
                 <tr><td>글쓰기 오류 (…)</td><td>괄호 안에 실제 이유가 적힙니다.<br>· <span class="mono">글쓰기 버튼이 없음</span>: 그 게시판에 글쓰기 권한(등급)이 있는지<br>· <span class="mono">등록을 눌렀지만 글이 올라가지 않음 - 화면 메시지: …</span>: 메시지에 적힌 네이버 안내(작성 한도·제한 등)를 확인<br>· <span class="mono">글쓰기 화면(제목 입력란)이 열리지 않음 - …</span>: 뒤에 적힌 이유를 확인<br>&nbsp;&nbsp;- <span class="mono">알림창: …</span>: 네이버가 띄운 안내(글쓰기 권한·등급·하루 글 수 제한 등)를 확인<br>&nbsp;&nbsp;- <span class="mono">로그인 화면으로 이동됨</span>: 로그인이 풀린 것이니 <span class="ui">수동 브라우저 열기</span>로 다시 로그인<br>&nbsp;&nbsp;- <span class="mono">게시판 목록에 머무름</span> / <span class="mono">에디터 미표시</span>: 대부분 일시적인 문제(네이버 지연)<br>· <span class="mono">클립보드 사용 불가</span>: 프로그램이 도는 PC에서 원격접속·복사 프로그램이 클립보드를 잡고 있었는지<br>그 외엔 대부분 일시적인 문제라 다시 예약하거나 <span class="ui">작업 시작</span>으로 올려 보세요. 실패 화면은 그 PC의 <span class="mono">C:\Users\(사용자)\navercafe_auto_data\error_screenshots</span>에 사진으로 저장됩니다.</td></tr>
@@ -642,7 +643,7 @@ No.61 김가연(대현) 캡챠실패 (사전 로그인 11-11 10:12)</td></tr>
       </div>
     </section>
 
-    <footer>v1.62(2026-12-23) 기준으로 작성했습니다. 버전별 바뀐 점은 <a href="https://github.com/pengyu21/cafe_auto_1year/blob/main/CHANGELOG.md">변경 내역</a>에서 볼 수 있습니다.</footer>
+    <footer>v1.63(2026-12-29) 기준으로 작성했습니다. 버전별 바뀐 점은 <a href="https://github.com/pengyu21/cafe_auto_1year/blob/main/CHANGELOG.md">변경 내역</a>에서 볼 수 있습니다.</footer>
   </main>
 </div>
 </body>
