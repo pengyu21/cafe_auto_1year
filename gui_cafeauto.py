@@ -801,7 +801,7 @@ class UpdateDownloadThread(QThread):
             self.error_occurred.emit(str(e))
 
 
-__version__ = "1.63"
+__version__ = "1.64"
 
 # ── 살아 있음 신호 (v1.60) ─────────────────────────────────────────
 # 웹 '카페 자동 업로드 현황'·통합 대시보드가 프로그램이 켜져 있는지, 어느 PC 에서 도는지 알 수 있게
@@ -1703,13 +1703,18 @@ del "%~f0"
         # 등급 부족(등업 필요)도 따로 묶어서 보여줌
         grade_items = [it for it in summary['items'] if "등급 부족" in it[5]]
         for it in summary['items']:
-            if "캡챠" not in it[5] and "등급 부족" not in it[5] and 0 < it[0] <= len(counts):
+            if not any(k in it[5] for k in ("캡챠", "등급 부족", "카페 미가입")) and 0 < it[0] <= len(counts):
                 counts[it[0] - 1] += 1
         parts = [f"{i + 1}차 에러 ({c})" for i, c in enumerate(counts) if c]
         if grade_items:
             names = list(dict.fromkeys(f"{it[2]}({it[3]})" for it in grade_items))
             more = f" 외 {len(names) - 3}건" if len(names) > 3 else ""
             parts.insert(0, f"⬆ 등업 필요 ({len(names)}건): {', '.join(names[:3])}{more}")
+        join_items = [it for it in summary['items'] if "카페 미가입" in it[5]]
+        if join_items:
+            names = list(dict.fromkeys(f"{it[2]}({it[3]})" for it in join_items))
+            more = f" 외 {len(names) - 3}건" if len(names) > 3 else ""
+            parts.insert(0, f"🚪 카페 가입 필요 ({len(names)}건): {', '.join(names[:3])}{more}")
         self._write_captcha_summary(captcha_items)
         # 캡챠(사전 로그인 + 업로드 실패)는 아이디 기준으로 한 사람당 한 번만, 이름을 바로 보여줌
         targets = self._captcha_login_ids()
@@ -2016,6 +2021,15 @@ del "%~f0"
                     if m:
                         text += f": {m.group(1)}" + (f" (현재 {cur.group(1).strip()})" if cur else "")
                     item_res.setText(text)
+                    item_res.setToolTip(task['error'])
+                    item_res.setForeground(QColor("#ffffff"))
+                    item_res.setBackground(QColor("#e67e22"))
+                    font = item_res.font()
+                    font.setBold(True)
+                    item_res.setFont(font)
+                # 카페 회원이 아니라 못 올린 일정
+                elif "카페 미가입" in task.get('error', ''):
+                    item_res.setText("🚪 카페 가입 승인 대기 중" if "승인 대기" in task['error'] else "🚪 카페 가입 필요")
                     item_res.setToolTip(task['error'])
                     item_res.setForeground(QColor("#ffffff"))
                     item_res.setBackground(QColor("#e67e22"))
@@ -3341,11 +3355,15 @@ del "%~f0"
             reason = bot.CAFE_ACCESS_TEXT[problem]
             bot._write_fail(reason) # 화면 캡처 저장
             if problem != "logged_out":
+                waiting = problem == "waiting"
+                why = "카페 가입 승인을 기다리는 중이라" if waiting else "카페에 가입되어 있지 않아"
+                todo = "카페 가입이 승인됐는지 확인" if waiting else f"이 아이디로 '{task['cafe_name']}' 카페에 가입"
                 self.alert_signal(
                     f"join:{task.get('id')}:{task.get('cafe_name')}",
-                    "카페 가입 필요",
+                    "카페 가입 승인 대기 중" if waiting else "카페 가입 필요",
                     f"[{task.get('id')}] {task['name']} / {task['cafe_name']}\n\n"
-                    f"{reason}\n\n글을 올리지 않았습니다. 가입한 뒤 다음예약 칸을 더블클릭해 시간을 다시 잡아주세요."
+                    f"이 아이디는 {why} 글을 올리지 못했습니다.\n\n"
+                    f"1. {todo}\n2. 대기중 표의 '다음예약' 칸을 더블클릭해 시간을 다시 잡기"
                 )
             self.handle_task_error(task, f"작업 실패: {reason}", immediate=(problem != "logged_out"))
             return

@@ -1097,7 +1097,7 @@ class NaverCafeBot:
         return seen[-1] if len(set(seen[-3:])) == 1 else ""
 
     CAFE_ACCESS_TEXT = {
-        "not_member": "카페 미가입: 이 아이디가 카페에 가입되어 있지 않음 (탈퇴·강제탈퇴 포함) - 카페 가입 후 다시 예약하세요",
+        "not_member": "카페 미가입: 이 아이디는 카페 회원이 아님 - 카페 가입 후 다시 예약하세요",
         "waiting": "카페 미가입: 가입 신청 후 승인 대기 중 - 가입이 승인되면 다시 예약하세요",
         "logged_out": "카페 화면에서 로그인이 풀려 있음 - 수동 브라우저 열기로 다시 로그인하세요",
     }
@@ -1212,7 +1212,7 @@ class NaverCafeBot:
         for _ in range(30): # 한 페이지씩 지우므로 여러 번 반복
             if not self._open_my_posts(cafe_url):
                 problem = self.cafe_access_problem(timeout=0)
-                self._delete_fail(self.CAFE_ACCESS_TEXT.get(problem, "'내가 쓴 게시글' 메뉴를 찾지 못함"))
+                self._delete_fail(self.CAFE_ACCESS_TEXT.get(problem, "카페 화면에 '내가 쓴 게시글' 메뉴가 보이지 않음 (카페 가입 상태를 확인해주세요)"))
                 return False
             data = self._read_my_list()
             if data is None:
